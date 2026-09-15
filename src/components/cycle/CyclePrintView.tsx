@@ -133,7 +133,12 @@ function cellBg(status: CycleStatus | null, sensation?: string) {
 // Page: 297×210mm, padding 6mm → table area: 285×198mm
 // Title strip: 13mm → table: 272mm
 // Label col: 23mm → day cols: 249mm / 35 ≈ 7.11mm each
-// 2 cycles/page (was 3) → ~99mm per block, used to enlarge fonts for legibility
+// 2 blocks/page (was 3) → ~99mm per block, used to enlarge fonts for legibility
+//
+// Cycles can run up to 70 days (COLS * 2). Each block still only has 35 day
+// columns (kept legible/printable) — a cycle longer than 35 days spills into
+// a second, "continuation" block (days 36-70) that consumes its own slot on
+// the page grid instead of widening the columns.
 const DARK = '#444'
 const MID  = '#aaa'
 const LT   = '#ddd'
@@ -153,9 +158,33 @@ const H_REL  = 5    // Relação
 
 type Day = CycleCalendarData['days'][0]
 
-const BLANK_DAYS: Day[] = Array.from({ length: 35 }, (_, i) => ({
+const COLS = 35 // day columns per printed block
+
+const BLANK_DAYS: Day[] = Array.from({ length: COLS }, (_, i) => ({
   cycleDay: i + 1, date: null, record: null, isToday: false,
 }))
+
+/** One printed row: either a cycle's first 35 days, or (when the cycle ran
+ *  past day 35) a continuation block for days 36-70. Continuation blocks
+ *  don't get their own cycle number — they're the same cycle, spilling over. */
+interface PrintBlock {
+  cycle: CycleCalendarData
+  days: Day[]
+  dayOffset: number
+  isContinuation: boolean
+}
+
+function buildPrintBlocks(cycles: CycleCalendarData[]): PrintBlock[] {
+  const blocks: PrintBlock[] = []
+  for (const cycle of cycles) {
+    blocks.push({ cycle, days: cycle.days.slice(0, COLS), dayOffset: 0, isContinuation: false })
+    const overflow = cycle.days.slice(COLS, COLS * 2)
+    if (overflow.some(d => d.record !== null)) {
+      blocks.push({ cycle, days: overflow, dayOffset: COLS, isContinuation: true })
+    }
+  }
+  return blocks
+}
 
 const mm = (v: number) => `${v}mm`
 
@@ -220,17 +249,21 @@ function RowWrap({
 }
 
 function CycleBlock({
-  cycle, name, isLast,
+  block, name, isLast,
 }: {
-  cycle: CycleCalendarData | null
+  block: PrintBlock | null
   name: string
   isLast: boolean
 }) {
-  const days = cycle?.days ?? BLANK_DAYS
+  const cycle = block?.cycle ?? null
+  const days = block?.days ?? BLANK_DAYS
+  const dayOffset = block?.dayOffset ?? 0
   const startLabel = cycle?.startDate
     ? format(parseISO(cycle.startDate), "dd/MM/yy", { locale: ptBR })
     : ''
-  const cycleInfo = cycle ? [name, startLabel].filter(Boolean).join(' · ') : ''
+  const cycleInfo = cycle
+    ? [name, startLabel, block?.isContinuation ? '(cont.)' : ''].filter(Boolean).join(' · ')
+    : ''
 
   return (
     <div style={{
@@ -256,9 +289,9 @@ function CycleBlock({
             </span>
           )}
         </div>
-        {Array.from({ length: 35 }, (_, i) => (
-          <DayCell key={i} bg="#e5e7eb" bold fontSize={7.5} isLast={i === 34}>
-            {String(i + 1).padStart(2, '0')}
+        {Array.from({ length: COLS }, (_, i) => (
+          <DayCell key={i} bg="#e5e7eb" bold fontSize={7.5} isLast={i === COLS - 1}>
+            {String(dayOffset + i + 1).padStart(2, '0')}
           </DayCell>
         ))}
       </RowWrap>
@@ -269,7 +302,7 @@ function CycleBlock({
         {days.map((day, i) => {
           const status = day.record?.cycleStatus ?? null
           return (
-            <DayCell key={i} bg={cellBg(status, day.record?.sensation)} isLast={i === 34}>
+            <DayCell key={i} bg={cellBg(status, day.record?.sensation)} isLast={i === COLS - 1}>
               {status && <Sym status={status} bleedingIntensity={day.record?.bleedingIntensity} sensation={day.record?.sensation} />}
             </DayCell>
           )
@@ -287,7 +320,7 @@ function CycleBlock({
           const label = target ? format(parseISO(target), 'dd/MM') : ''
           const status = day.record?.cycleStatus ?? null
           return (
-            <DayCell key={i} bg={cellBg(status, day.record?.sensation)} isLast={i === 34} fontSize={7}>
+            <DayCell key={i} bg={cellBg(status, day.record?.sensation)} isLast={i === COLS - 1} fontSize={7}>
               {label}
             </DayCell>
           )
@@ -303,7 +336,7 @@ function CycleBlock({
           const notes = day.record?.notes ?? ''
           const desc = [sensationLabel, notes].filter(Boolean).join(' / ')
           return (
-            <DayCell key={i} bg={cellBg(status, day.record?.sensation)} isLast={i === 34}>
+            <DayCell key={i} bg={cellBg(status, day.record?.sensation)} isLast={i === COLS - 1}>
               {desc && (
                 <span style={{
                   fontSize: 8,
@@ -328,7 +361,7 @@ function CycleBlock({
           const status = day.record?.cycleStatus ?? null
           const mob = day.record?.mobRule || (status ? MOB_AUTO[status] : '')
           return (
-            <DayCell key={i} bg={cellBg(status, day.record?.sensation)} isLast={i === 34} bold fontSize={7.5}>
+            <DayCell key={i} bg={cellBg(status, day.record?.sensation)} isLast={i === COLS - 1} bold fontSize={7.5}>
               {mob}
             </DayCell>
           )
@@ -339,7 +372,7 @@ function CycleBlock({
       <RowWrap height={H_REL} borderBottom={false}>
         <LabelCell height={H_REL}>Relação</LabelCell>
         {days.map((day, i) => (
-          <DayCell key={i} isLast={i === 34} bold fontSize={7.5}>
+          <DayCell key={i} isLast={i === COLS - 1} bold fontSize={7.5}>
             {day.record?.hadIntercourse && (
               <span style={{ color: '#e11d48', fontWeight: 'bold', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } as React.CSSProperties}>R</span>
             )}
@@ -363,15 +396,16 @@ interface Props {
 export const CICLA_PRINT_PAGE_CLASS = 'cicla-print-page'
 
 export const CyclePrintView = forwardRef<HTMLDivElement, Props>(function CyclePrintView({ cycles, cycleNames }, ref) {
-  const pages: CycleCalendarData[][] = []
-  for (let i = 0; i < cycles.length; i += 2) pages.push(cycles.slice(i, i + 2))
+  const blocks = buildPrintBlocks(cycles)
+  const pages: PrintBlock[][] = []
+  for (let i = 0; i < blocks.length; i += 2) pages.push(blocks.slice(i, i + 2))
 
   return createPortal(
     <div ref={ref} id="cicla-print-root" style={{ position: 'fixed', top: 0, left: '-99999px', zIndex: -1 }}>
-      {cycles.length === 0 ? null : pages.map((pageCycles, pageIdx) => {
-        const cols: (CycleCalendarData | null)[] = [
-          ...pageCycles,
-          ...Array(2 - pageCycles.length).fill(null),
+      {cycles.length === 0 ? null : pages.map((pageBlocks, pageIdx) => {
+        const cols: (PrintBlock | null)[] = [
+          ...pageBlocks,
+          ...Array(2 - pageBlocks.length).fill(null),
         ]
 
         return (
@@ -421,11 +455,11 @@ export const CyclePrintView = forwardRef<HTMLDivElement, Props>(function CyclePr
               border: `1.5px solid ${DARK}`, minWidth: 0, minHeight: 0,
               WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact',
             } as React.CSSProperties}>
-              {cols.map((cycle, ci) => (
+              {cols.map((block, ci) => (
                 <CycleBlock
                   key={ci}
-                  cycle={cycle}
-                  name={cycle ? getCycleName(cycle, cycleNames) : ''}
+                  block={block}
+                  name={block ? getCycleName(block.cycle, cycleNames) : ''}
                   isLast={ci === 1}
                 />
               ))}

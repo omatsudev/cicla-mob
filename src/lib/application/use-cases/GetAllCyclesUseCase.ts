@@ -31,7 +31,7 @@ export async function getAllCycles(
     const cycleRecords = interpreted.slice(startIdx, endIdx)
 
     const startDate = cycleRecords[0]?.date ?? null
-    const days: CycleDay[] = Array.from({ length: 35 }, (_, i) => {
+    const days: CycleDay[] = Array.from({ length: 70 }, (_, i) => {
       const day = i + 1
       const record = cycleRecords.find(r => r.cycleDay === day) ?? null
       const expectedDate = startDate
