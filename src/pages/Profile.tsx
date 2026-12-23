@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { User, Bell, Heart, Link2, LogOut, Copy, Check } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { SupabaseUserProfileRepository } from '@/lib/infrastructure/repositories/SupabaseUserProfileRepository'
+import { SupabaseInviteRepository } from '@/lib/infrastructure/repositories/SupabaseInviteRepository'
 import { SupabaseCoupleRepository } from '@/lib/infrastructure/repositories/SupabaseCoupleRepository'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { registerPush, unregisterPush, pushFailureMessage } from '@/lib/pushNotifications'
@@ -93,13 +94,9 @@ export default function Profile() {
     setInviteLoading(true)
     const { data: { session } } = await supabase.auth.getSession()
     if (!session?.user) return
-    const { data } = await supabase
-      .from('mob_invites')
-      .insert({ inviter_id: session.user.id })
-      .select('token')
-      .single()
-    if (data?.token) {
-      setInviteLink(`${window.location.origin}/invite?token=${data.token}`)
+    const token = await new SupabaseInviteRepository(supabase).create(session.user.id)
+    if (token) {
+      setInviteLink(`${window.location.origin}/invite?token=${token}`)
     }
     setInviteLoading(false)
   }

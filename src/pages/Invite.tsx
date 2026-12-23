@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { supabase } from '@/lib/supabase'
+import { SupabaseInviteRepository } from '@/lib/infrastructure/repositories/SupabaseInviteRepository'
 import { isAdult, MIN_AGE } from '@/lib/utils/age'
 
 const schema = z.object({
@@ -19,10 +20,10 @@ type FormData = z.infer<typeof schema>
 
 interface InviteInfo {
   token: string
-  inviterName: string
-  inviterId: string
   valid: boolean
 }
+
+const inviteRepository = new SupabaseInviteRepository(supabase)
 
 export default function Invite() {
   const [searchParams] = useSearchParams()
@@ -41,32 +42,10 @@ export default function Invite() {
   useEffect(() => {
     if (!token) { setLoadingInvite(false); return }
 
-    supabase
-      .from('mob_invites')
-      .select('token, inviter_id, expires_at, used_at')
-      .eq('token', token)
-      .maybeSingle()
-      .then(async ({ data }) => {
-        if (!data || data.used_at || new Date(data.expires_at) < new Date()) {
-          setInvite({ token, inviterName: '', inviterId: '', valid: false })
-          setLoadingInvite(false)
-          return
-        }
-        // buscar nome de quem convidou
-        const { data: profile } = await supabase
-          .from('mob_user_profiles')
-          .select('name')
-          .eq('id', data.inviter_id)
-          .maybeSingle()
-
-        setInvite({
-          token,
-          inviterId: data.inviter_id,
-          inviterName: profile?.name || 'sua parceira',
-          valid: true,
-        })
-        setLoadingInvite(false)
-      })
+    inviteRepository.isValid(token).then((valid) => {
+      setInvite({ token, valid })
+      setLoadingInvite(false)
+    })
   }, [token])
 
   async function onSubmit(formData: FormData) {
@@ -108,17 +87,13 @@ export default function Invite() {
       birth_date: formData.birthDate,
     })
 
-    // Criar vínculo: inviter = mulher, novo user = homem
-    await supabase.from('mob_couple_links').insert({
-      woman_id: invite.inviterId,
-      man_id: userId,
-    })
-
-    // Marcar convite como usado
-    await supabase
-      .from('mob_invites')
-      .update({ used_at: new Date().toISOString() })
-      .eq('token', invite.token)
+    // Cria o vínculo com quem convidou e marca o convite como usado
+    const accepted = await inviteRepository.accept(invite.token)
+    if (!accepted) {
+      setServerError('Sua conta foi criada, mas o convite não vale mais. Peça um novo vínculo pelo perfil.')
+      setIsLoading(false)
+      return
+    }
 
     navigate('/dashboard')
   }
@@ -160,7 +135,7 @@ export default function Invite() {
           <p className="text-4xl">🌸</p>
           <h1 className="text-xl font-bold text-gray-900">Você foi convidado!</h1>
           <p className="text-sm text-gray-500">
-            <strong>{invite.inviterName}</strong> te convidou para acompanhar o ciclo no Somos Billings.
+            <strong>Sua parceira</strong> te convidou para acompanhar o ciclo no Somos Billings.
           </p>
         </div>
 
